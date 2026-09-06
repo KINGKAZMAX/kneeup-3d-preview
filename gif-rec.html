@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KneeUp · 腿部模型 3D 预览</title>
+<style>
+  :root{ --bg-0:#0B0C0E; --panel:#1A1B1F; --accent:#4376EB; --ink:#fff; --muted:#8B909A; --line:rgba(255,255,255,.09); }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ height:100dvh; background:var(--bg-0); color:var(--ink); font-family:-apple-system,"Noto Sans SC",sans-serif; overflow:hidden; }
+  #stage{ position:fixed; inset:0; }
+  .hud{ position:fixed; z-index:10; background:color-mix(in srgb, var(--panel) 88%, transparent);
+        border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(8px); }
+  #title{ top:14px; left:14px; padding:10px 14px; }
+  #title b{ font-size:14px; }
+  #title small{ display:block; color:var(--muted); font-size:11px; margin-top:3px; }
+  #title em{ color:var(--accent); font-style:normal; }
+  #stats{ bottom:14px; right:14px; padding:8px 12px; color:#C7CAD1;
+          font:11px/1.6 ui-monospace,Menlo,monospace; text-align:right; }
+  #loading{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+            background:var(--bg-0); z-index:20; color:var(--muted); font-size:13px; letter-spacing:.1em; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="loading">LOADING · 载入腿部模型…</div>
+<div class="hud" id="title">
+  <b>KneeUp · 护膝整机 3D 预览</b>
+  <small>自研护具 CAD（OBJ 196MB · 102万面）瘦身 → <em>GLB Web 档</em> · 拖拽旋转 / 双指缩放</small>
+</div>
+<div class="hud" id="stats"></div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const canvas = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0B0C0E');
+scene.fog = new THREE.Fog('#0B0C0E', 2.2, 6);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .01, 50);
+
+scene.add(new THREE.HemisphereLight('#3a4a6b', '#0B0C0E', 1.1));
+const key = new THREE.DirectionalLight('#ffffff', 1.6); key.position.set(2, 3, 2); scene.add(key);
+const rimA = new THREE.DirectionalLight('#4376EB', 2.2); rimA.position.set(-2.5, 1, -2); scene.add(rimA);
+const rimB = new THREE.DirectionalLight('#2144B2', 1.4); rimB.position.set(2, -1, -2.5); scene.add(rimB);
+
+const grid = new THREE.GridHelper(4, 40, 0x22315c, 0x151a26);
+grid.material.transparent = true; grid.material.opacity = .5; grid.position.y = -0.46;
+scene.add(grid);
+
+const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/libs/draco/gltf/');
+const loader = new GLTFLoader().setDRACOLoader(draco);
+
+const pivot = new THREE.Group();
+scene.add(pivot);
+
+let center = new THREE.Vector3(), radius = 1, ready = false;
+
+loader.load('./assets/leg_web.glb', (g) => {
+  const model = g.scene;
+  model.traverse(o => { if (o.isMesh) { o.material.color = new THREE.Color('#9aa4b8'); o.material.roughness = .55; o.material.metalness = .15; } });
+  const b = new THREE.Box3().setFromObject(model);
+  const e = b.getSize(new THREE.Vector3());
+  if (e.x > e.y && e.x >= e.z) model.rotation.z = Math.PI / 2;
+  else if (e.z > e.y) model.rotation.x = -Math.PI / 2;
+  pivot.add(model);
+  pivot.updateMatrixWorld(true);
+  const b2 = new THREE.Box3().setFromObject(pivot);
+  b2.getCenter(center); b2.getSize(e);
+  radius = Math.max(e.x, e.y, e.z) / 2;
+  let tris = 0;
+  model.traverse(o => { if (o.isMesh && o.geometry) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  document.getElementById('stats').innerHTML = '档位 web<br>面 ' + Math.round(tris).toLocaleString();
+  document.getElementById('loading').style.display = 'none';
+  ready = true;
+});
+
+// 决定性相机控制：azimuth/elevation 角度制，dist 为包围球半径倍数，ty 为目标点Y偏移（半径倍数）
+window.__pose = (azDeg, elDeg, distK, tyK = 0, spinDeg = 0, sx = 0, sy = 0) => {
+  if (!ready) return false;
+  pivot.rotation.y = spinDeg * Math.PI / 180;
+  const az = azDeg * Math.PI / 180, el = elDeg * Math.PI / 180;
+  const d = radius * distK;
+  const t = center.clone(); t.y += radius * tyK;
+  camera.position.set(
+    t.x + d * Math.cos(el) * Math.sin(az),
+    t.y + d * Math.sin(el),
+    t.z + d * Math.cos(el) * Math.cos(az)
+  );
+  camera.lookAt(t);
+  if (sx || sy) camera.setViewOffset(innerWidth, innerHeight, sx * innerWidth, sy * innerHeight, innerWidth, innerHeight);
+  else camera.clearViewOffset();
+  return true;
+};
+window.__ready = () => ready;
+window.__debug = () => {
+  const p = center.clone().project(camera);
+  return { center: center.toArray().map(v=>+v.toFixed(3)), radius: +radius.toFixed(3),
+    camPos: camera.position.toArray().map(v=>+v.toFixed(3)),
+    centerNdc: [+p.x.toFixed(3), +p.y.toFixed(3)], pivotRotY: +pivot.rotation.y.toFixed(3) };
+};
+window.__setCenter = (x, y, z) => { center.set(x, y, z); return center.toArray(); };
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script>
+</body>
+</html>

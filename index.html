@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>KneeUp · 腿部模型 3D 预览</title>
+<style>
+  :root{ --bg-0:#0B0C0E; --bg-1:#141518; --panel:#1A1B1F; --primary:#2144B2; --accent:#4376EB;
+         --ink:#fff; --ink-dim:#C7CAD1; --muted:#8B909A; --line:rgba(255,255,255,.09); }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ height:100dvh; background:var(--bg-0); color:var(--ink); font-family:-apple-system,"Noto Sans SC",sans-serif; overflow:hidden; }
+  #stage{ position:fixed; inset:0; }
+  .hud{ position:fixed; z-index:10; background:color-mix(in srgb, var(--panel) 88%, transparent);
+        border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(8px); }
+  #title{ top:max(14px,env(safe-area-inset-top)); left:14px; padding:10px 14px; }
+  #title b{ font-size:14px; letter-spacing:.02em; }
+  #title small{ display:block; color:var(--muted); font-size:11px; margin-top:3px; }
+  #title em{ color:var(--accent); font-style:normal; }
+  #ctrl{ bottom:max(14px,env(safe-area-inset-bottom)); left:14px; padding:8px; display:flex; gap:6px; flex-wrap:wrap; max-width:70vw; }
+  #stats{ bottom:max(14px,env(safe-area-inset-bottom)); right:14px; padding:8px 12px; color:var(--ink-dim);
+          font:11px/1.6 ui-monospace,Menlo,monospace; text-align:right; }
+  button{ background:var(--primary); color:#fff; border:0; border-radius:999px; padding:8px 14px;
+          font-size:12px; min-height:36px; cursor:pointer; }
+  button.off{ background:transparent; color:var(--ink-dim); border:1px solid var(--line); }
+  button:hover{ filter:brightness(1.15); }
+  #loading{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+            background:var(--bg-0); z-index:20; color:var(--muted); font-size:13px; letter-spacing:.1em; }
+  #err{ display:none; position:fixed; inset:0; z-index:30; align-items:center; justify-content:center; text-align:center;
+        background:var(--bg-0); color:var(--ink-dim); padding:24px; font-size:14px; line-height:1.8; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="loading">LOADING · 载入腿部模型…</div>
+<div id="err"><div>模型载入失败。<br>请双击「打开3D预览.command」通过本地服务访问<br><span style="color:var(--muted);font-size:12px">（file:// 直开会被浏览器拦截模型文件）</span></div></div>
+
+<div class="hud" id="title">
+  <b>KneeUp · 护膝整机 3D 预览</b>
+  <small>自研护具 CAD（OBJ 196MB · 102万面）瘦身 → <em>GLB Web 档</em> · 拖拽旋转 / 双指缩放</small>
+</div>
+<div class="hud" id="ctrl">
+  <button id="btnSpin">自动旋转 开</button>
+  <button id="btnWire" class="off">线框 关</button>
+  <button id="btnLOD" class="off">档位 web</button>
+</div>
+<div class="hud" id="stats">…</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const canvas = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0B0C0E');
+scene.fog = new THREE.Fog('#0B0C0E', 2.2, 6);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .01, 50);
+camera.position.set(0.9, 0.35, 1.6);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.target.set(0, 0, 0);
+
+scene.add(new THREE.HemisphereLight('#3a4a6b', '#0B0C0E', 1.1));
+const key = new THREE.DirectionalLight('#ffffff', 1.6); key.position.set(2, 3, 2); scene.add(key);
+const rimA = new THREE.DirectionalLight('#4376EB', 2.2); rimA.position.set(-2.5, 1, -2); scene.add(rimA);
+const rimB = new THREE.DirectionalLight('#2144B2', 1.4); rimB.position.set(2, -1, -2.5); scene.add(rimB);
+
+const grid = new THREE.GridHelper(4, 40, 0x22315c, 0x151a26);
+grid.material.transparent = true; grid.material.opacity = .5; grid.position.y = -0.46;
+scene.add(grid);
+
+const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/libs/draco/gltf/');
+const loader = new GLTFLoader().setDRACOLoader(draco);
+
+let model = null, wire = false, spin = true, lod = 'web';
+const pivot = new THREE.Group();
+scene.add(pivot);
+const clock = new THREE.Clock();
+
+function load(name){
+  const t0 = performance.now();
+  document.getElementById('loading').style.display = 'flex';
+  document.getElementById('err').style.display = 'none';
+  loader.load('./assets/leg_' + name + '.glb', (g) => {
+    if (model) { pivot.remove(model); model.traverse(o => o.geometry && o.geometry.dispose()); }
+    model = g.scene;
+    model.traverse(o => { if (o.isMesh) { o.material.color = new THREE.Color('#9aa4b8'); o.material.roughness = .55; o.material.metalness = .15; } });
+    const b = new THREE.Box3().setFromObject(model);
+    const e = b.getSize(new THREE.Vector3());
+    if (e.x > e.y && e.x >= e.z) model.rotation.z = Math.PI / 2;
+    else if (e.z > e.y) model.rotation.x = -Math.PI / 2;
+    pivot.add(model);
+    let tris = 0;
+    model.traverse(o => { if (o.isMesh && o.geometry) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+    document.getElementById('stats').innerHTML =
+      '档位 ' + lod + '<br>面 ' + Math.round(tris).toLocaleString() + '<br>载入 ' + Math.round(performance.now() - t0) + ' ms';
+    document.getElementById('loading').style.display = 'none';
+  }, undefined, () => {
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('err').style.display = 'flex';
+  });
+}
+window.__faces = {};
+
+document.getElementById('btnSpin').onclick = e => { spin = !spin; e.target.textContent = '自动旋转 ' + (spin ? '开' : '关'); e.target.classList.toggle('off', !spin); };
+document.getElementById('btnWire').onclick = e => {
+  wire = !wire; e.target.textContent = '线框 ' + (wire ? '开' : '关'); e.target.classList.toggle('off', !wire);
+  if (model) model.traverse(o => { if (o.isMesh) o.material.wireframe = wire; });
+};
+document.getElementById('btnLOD').onclick = e => {
+  lod = lod === 'web' ? 'hi' : 'web';
+  e.target.textContent = '档位 ' + lod; e.target.classList.toggle('off', lod === 'web');
+  load(lod);
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+load('web');
+renderer.setAnimationLoop(() => {
+  if (spin && model) pivot.rotation.y += clock.getDelta() * .35; else clock.getDelta();
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
